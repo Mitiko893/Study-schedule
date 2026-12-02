@@ -43,6 +43,15 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 .none{color:var(--sub);font-size:13px}
 .sum{color:var(--sub);font-size:14px;margin:0 0 12px}
 .msg{color:var(--sub);font-size:13px;margin:8px 0 0}
+.seg{display:flex;border:2px solid var(--ink);border-radius:8px;overflow:hidden;margin-bottom:16px;background:var(--card)}
+.seg button{flex:1;border:0;border-radius:0;background:transparent;padding:10px}
+.seg button[aria-selected=true]{background:var(--ink);color:var(--card)}
+.clock{font-size:clamp(36px,10vw,56px);font-weight:900;text-align:center;font-variant-numeric:tabular-nums;margin:12px 0 4px}
+.tl{list-style:none;padding:0;margin:0 0 12px;max-height:260px;overflow-y:auto}
+.tl li{padding:6px 0;border-bottom:1px solid var(--line)}
+.tl li.done{color:var(--sub);text-decoration:line-through}
+#tRing{display:none;position:fixed;inset:0;z-index:100;background:rgba(209,74,58,.96);color:#fff;flex-direction:column;align-items:center;justify-content:center;font-size:28px;font-weight:700;text-align:center;padding:24px}
+#tRing button{background:#fff;color:#000;font-size:24px;margin-top:24px;border-color:#fff}
 </style>
 </head>
 <body>
@@ -50,6 +59,12 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 <h1>勉強スケジュールメーカー</h1>
 <p class="lead">科目ごとの週あたり勉強時間を入れると、曜日に振り分けてカレンダー用ファイルを作ります。</p>
 
+<div class="seg" role="tablist">
+<button type="button" role="tab" id="tabS" aria-selected="true">スケジュール</button>
+<button type="button" role="tab" id="tabT" aria-selected="false">タイマー</button>
+</div>
+
+<div id="viewS">
 <section>
 <h2>科目と週あたりの勉強時間</h2>
 <div id="subjects"></div>
@@ -68,6 +83,7 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 </section>
 
 <button class="go" id="gen" type="button">スケジュールを作る</button>
+<p class="msg" id="err" role="alert" style="color:#d14a3a;font-weight:700;font-size:15px" hidden></p>
 
 <section id="result" style="margin-top:20px" hidden>
 <h2>1週間の予定</h2>
@@ -78,12 +94,28 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 <p class="msg" id="msg">Googleカレンダーの「インポート」またはOutlookから読み込めます。</p>
 </div>
 </section>
+</div>
+<div id="viewT" hidden>
+<section>
+<h2>予定タイマー</h2>
+<button class="go" id="tEnable" type="button" style="width:100%">タイマーを有効にする(音を許可)</button>
+<p class="msg">スケジュールを作ると予定が自動で入ります。アラームは、このタブを開いたままのときだけ鳴ります。</p>
+<div class="clock" id="tClock">--:--:--</div>
+<p class="msg" id="tNext" style="text-align:center"></p>
+<ul class="tl" id="tList"></ul>
+<label class="f">予定のCSVを読み込む<input type="file" id="tCsv" accept=".csv,text/csv"></label>
+<p class="msg" id="tCsvMsg"></p>
+<button id="tTest" type="button">10秒後のテスト予定を追加</button>
+</section>
+</div>
+<div id="tRing" role="alertdialog" aria-live="assertive"><div id="tRingTitle"></div><button id="tStop" type="button">止める</button></div>
+<p class="msg" style="text-align:center"><a href="https://forms.gle/gjeEhVFmJyW1oYzR8" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">ご意見・不具合を送る(Googleフォーム)</a></p>
 </main>
 
 <script>
 const DAY=['月','火','水','木','金','土','日'];
 const COLORS=['#1f6f8b','#c0562f','#5a8a3c','#8a4fa0','#c29a1f','#b0405e','#3f6bb5'];
-let subjects=[{name:'数学',h:4},{name:'英語',h:3}];
+let subjects=[{name:'数学',h:4},{name:'英語',h:3},{name:'プログラミング',h:5}];
 let events=[],weeklyEvents=[],dl=null;
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
@@ -133,6 +165,7 @@ function allocWeek(days,list,windowMin){
 }
 
 function generate(){
+  $('err').hidden=true;
   const days=[...document.querySelectorAll('#days input:checked')].map(e=>+e.value);
   const list=subjects.map((s,i)=>({...s,c:COLORS[i%COLORS.length],name:s.name.trim()||'科目'+(i+1)})).filter(s=>s.h>0);
   if(!days.length||!list.length){alert('曜日を1つ以上選び、科目と時間を入力してください。');return}
@@ -153,6 +186,7 @@ function generate(){
     });
     weeklyEvents.push(ev);
   }
+  if(overflowAny){weeklyEvents=[];events=[];$('result').hidden=true;$('err').textContent='時間が収まりきりません。時間帯を広げるか、勉強時間を減らしてください。';$('err').hidden=false;return}
   events=weeklyEvents[0];
   const week=$('week');week.innerHTML='';
   DAY.forEach((label,d)=>{
@@ -170,7 +204,8 @@ function generate(){
   });
   const total=events.reduce((a,e)=>a+e.e-e.s,0)/60;
   $('sum').textContent='合計 '+total+' 時間/週('+W+'週分をCSVに出力・曜日の割り当ては週ごとにランダムに変化)';
-  $('msg').textContent=overflowAny?'一部の科目が設定した時間帯に収まりきりませんでした。時間帯を広げるか、勉強時間を減らしてください。':'Googleカレンダーの「インポート」またはOutlookから読み込めます。';
+  $('msg').textContent='Googleカレンダーの「インポート」またはOutlookから読み込めます。';
+  pushSchedules();
   $('result').hidden=false;
   $('result').scrollIntoView({behavior:'smooth'});
 }
@@ -199,6 +234,85 @@ $('dl').onclick=()=>{
   URL.revokeObjectURL(url);
   $('msg').textContent='保存しました。カレンダーのインポートから読み込んでください。';
 };
+
+function showTab(t){const s=t==='S';$('viewS').hidden=!s;$('viewT').hidden=s;$('tabS').setAttribute('aria-selected',s);$('tabT').setAttribute('aria-selected',!s)}
+$('tabS').onclick=()=>showTab('S');$('tabT').onclick=()=>showTab('T');
+
+const SKEY='schedules',FKEY='firedIds';
+const loadJ=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch(e){return[]}};
+const saveJ=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let audio=null,beepId=null;
+
+function pushSchedules(){
+  const [y,mo,da]=$('date').value.split('-').map(Number);
+  const base=new Date(y,mo-1,da);
+  base.setDate(base.getDate()-((base.getDay()+6)%7));
+  const out=[];
+  weeklyEvents.forEach((ev,w)=>ev.forEach(e=>{
+    const d=new Date(base);d.setDate(base.getDate()+w*7+e.d);d.setHours(Math.floor(e.s/60),e.s%60,0,0);
+    out.push({id:'勉強: '+e.name+d.toISOString(),title:'勉強: '+e.name,time:d.toISOString()});
+  }));
+  saveJ(SKEY,out);saveJ(FKEY,[]);renderT();
+}
+function beepOnce(){const o=audio.createOscillator();o.frequency.value=880;o.connect(audio.destination);o.start();o.stop(audio.currentTime+.3)}
+function ringT(s){
+  $('tRingTitle').textContent='⏰ '+s.title;$('tRing').style.display='flex';
+  clearInterval(beepId);
+  if(audio){beepOnce();beepId=setInterval(beepOnce,600)}
+  if(navigator.vibrate)navigator.vibrate([300,100,300]);
+}
+$('tStop').onclick=()=>{clearInterval(beepId);$('tRing').style.display='none'};
+$('tEnable').onclick=e=>{
+  audio=new(window.AudioContext||window.webkitAudioContext)();audio.resume();
+  e.target.textContent='有効(このタブを開いたままにしてください)';e.target.disabled=true;
+};
+$('tTest').onclick=()=>{
+  const l=loadJ(SKEY);
+  l.push({id:'test-'+Date.now(),title:'テスト予定',time:new Date(Date.now()+10000).toISOString()});
+  saveJ(SKEY,l);renderT();
+};
+function renderT(){
+  const fired=loadJ(FKEY),now=new Date();
+  const list=loadJ(SKEY).sort((a,b)=>new Date(a.time)-new Date(b.time));
+  const ul=$('tList');ul.innerHTML='';
+  list.forEach(s=>{
+    const t=new Date(s.time),li=document.createElement('li');
+    if(fired.includes(s.id)||t<now)li.className='done';
+    li.textContent=t.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' '+s.title;
+    ul.appendChild(li);
+  });
+  const next=list.find(s=>!fired.includes(s.id)&&new Date(s.time)>now);
+  $('tNext').textContent=next?'次の予定: '+new Date(next.time).toLocaleString('ja-JP')+' '+next.title:'次の予定なし';
+}
+function tickT(){
+  const now=new Date();
+  $('tClock').textContent=now.toLocaleTimeString('ja-JP');
+  const fired=loadJ(FKEY);
+  for(const s of loadJ(SKEY)){
+    const t=new Date(s.time);
+    if(!fired.includes(s.id)&&t<=now&&now-t<60000){fired.push(s.id);saveJ(FKEY,fired);ringT(s);renderT();break}
+  }
+}
+$('tCsv').onchange=async e=>{
+  const file=e.target.files[0];if(!file)return;
+  const text=(await file.text()).replace(/^\uFEFF/,'');
+  const schedules=[];let skipped=0;
+  for(const line of text.split(/\r?\n/)){
+    if(!line.trim())continue;
+    const cols=line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(c=>c.trim().replace(/^"|"$/g,''));
+    const m=/^(\d+)\/(\d+)\/(\d+) (\d+):(\d+) (AM|PM)$/i.exec(cols[1]+' '+cols[2]);
+    if(!cols[0]||!m){skipped++;continue}
+    const hour=(m[4]%12)+(m[6].toUpperCase()==='PM'?12:0);
+    const dt=new Date(m[3],m[1]-1,m[2],hour,m[5]);
+    schedules.push({id:cols[0]+dt.toISOString(),title:cols[0],time:dt.toISOString()});
+  }
+  saveJ(SKEY,schedules);saveJ(FKEY,[]);
+  $('tCsvMsg').textContent=schedules.length+'件読み込み('+skipped+'行スキップ)';
+  renderT();
+};
+window.addEventListener('storage',renderT);
+setInterval(tickT,1000);
+renderT();
 
 renderSubjects();
 </script>
