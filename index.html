@@ -52,6 +52,14 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 .tl li.done{color:var(--sub);text-decoration:line-through}
 #tRing{display:none;position:fixed;inset:0;z-index:100;background:rgba(209,74,58,.96);color:#fff;flex-direction:column;align-items:center;justify-content:center;font-size:28px;font-weight:700;text-align:center;padding:24px}
 #tRing button{background:#fff;color:#000;font-size:24px;margin-top:24px;border-color:#fff}
+.now{background:var(--card);border:2px solid var(--ink);border-left:10px solid var(--accent);border-radius:6px;padding:10px 14px;margin-bottom:16px;box-shadow:4px 4px 0 var(--ink)}
+.now b{font-size:13px;color:var(--sub);letter-spacing:.1em}
+.now div{font-size:17px;font-weight:700}
+.now .late{color:#d14a3a}
+.arow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.arow span{flex:1;min-width:120px;font-weight:700}
+.arow small{color:var(--sub)}
+.arow.late small{color:#d14a3a;font-weight:700}
 </style>
 </head>
 <body>
@@ -59,9 +67,17 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 <h1>勉強スケジュールメーカー</h1>
 <p class="lead">科目ごとの週あたり勉強時間を入れると、曜日に振り分けてカレンダー用ファイルを作ります。</p>
 
+<div class="now" aria-live="polite">
+<b>今やること</b>
+<div id="nowCur"></div>
+<div id="nowNext"></div>
+<div id="nowDue"></div>
+</div>
+
 <div class="seg" role="tablist">
 <button type="button" role="tab" id="tabS" aria-selected="true">スケジュール</button>
 <button type="button" role="tab" id="tabT" aria-selected="false">タイマー</button>
+<button type="button" role="tab" id="tabA" aria-selected="false">提出物</button>
 </div>
 
 <div id="viewS">
@@ -77,9 +93,12 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 <div class="opts">
 <label class="f">開始時刻<input type="time" id="start" value="19:00"></label>
 <label class="f">終了時刻<input type="time" id="end" value="21:00"></label>
+<label class="f">休憩の開始(任意)<input type="time" id="bs"></label>
+<label class="f">休憩の終了(任意)<input type="time" id="be"></label>
 <label class="f">週の始まり(この日を含む週)<input type="date" id="date"></label>
 <label class="f">何週分作る?<input type="number" id="weeks" min="1" max="26" value="4"></label>
 </div>
+<p class="msg">終了時刻が開始時刻より前のときは、翌日の時刻として扱います(例: 19:00〜02:00 なら26時まで)。</p>
 </section>
 
 <button class="go" id="gen" type="button">スケジュールを作る</button>
@@ -108,6 +127,18 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 <button id="tTest" type="button">10秒後のテスト予定を追加</button>
 </section>
 </div>
+<div id="viewA" hidden>
+<section>
+<h2>提出物</h2>
+<div class="row" style="flex-wrap:wrap">
+<input class="name" style="min-width:140px" type="text" id="aName" placeholder="提出物の名前" aria-label="提出物の名前">
+<input type="date" id="aDue" aria-label="期限">
+<button id="aAdd" type="button">追加</button>
+</div>
+<p class="msg" id="aMsg"></p>
+<ul class="tl" id="aList"></ul>
+</section>
+</div>
 <div id="tRing" role="alertdialog" aria-live="assertive"><div id="tRingTitle"></div><button id="tStop" type="button">止める</button></div>
 <p class="msg" style="text-align:center"><a href="https://forms.gle/gjeEhVFmJyW1oYzR8" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700">ご意見・不具合を送る(Googleフォーム)</a></p>
 </main>
@@ -115,7 +146,7 @@ label.f{display:flex;flex-direction:column;font-size:13px;color:var(--sub);gap:4
 <script>
 const DAY=['月','火','水','木','金','土','日'];
 const COLORS=['#1f6f8b','#c0562f','#5a8a3c','#8a4fa0','#c29a1f','#b0405e','#3f6bb5'];
-let subjects=[{name:'数学',h:4},{name:'英語',h:3}];
+let subjects=[{name:'数学',h:4},{name:'英語',h:3},{name:'プログラミング',h:5}];
 let events=[],weeklyEvents=[],dl=null;
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
@@ -144,22 +175,38 @@ DAY.forEach((d,i)=>{
 });
 (function(){const t=new Date();$('date').value=t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(t.getDate())})();
 
+function placeSubject(M,n0,days,load,windowMin){
+  for(let n=n0;n<=days.length;n++){
+    const per=Math.floor(M/n/15)*15;
+    if(per<15)break;
+    const extra=(M-per*n)/15;
+    const sizes=Array.from({length:n},(_,i)=>per+(i<extra?15:0));
+    const order=shuffle(days).sort((a,b)=>load[a]-load[b]);
+    const used=new Set(),res=[];
+    for(const m of sizes){
+      const d=order.find(x=>!used.has(x)&&load[x]+m<=windowMin);
+      if(d===undefined)break;
+      used.add(d);res.push([d,m]);
+    }
+    if(res.length===n)return res;
+  }
+  const res=[];let left=M;
+  shuffle(days).sort((a,b)=>load[a]-load[b]).forEach(d=>{
+    const take=Math.min(left,Math.floor((windowMin-load[d])/15)*15);
+    if(take>0){res.push([d,take]);left-=take}
+  });
+  return left===0?res:null;
+}
+
 function allocWeek(days,list,windowMin){
   const load={},plan={};let overflow=false;
   days.forEach(d=>{load[d]=0;plan[d]=[]});
   list.slice().sort((a,b)=>b.h-a.h).forEach(s=>{
     const M=Math.round(s.h*4)*15;
-    const n=Math.min(days.length,Math.max(1,Math.ceil(s.h/1.5)));
-    const per=Math.floor(M/n/15)*15;
-    let extra=(M-per*n)/15;
-    const order=shuffle(days).slice().sort((a,b)=>load[a]-load[b]);
-    const fits=order.filter(d=>load[d]+per<=windowMin);
-    const picked=(fits.length>=n?fits:order).slice(0,n);
-    picked.forEach(d=>{
-      const m=per+(extra-->0?15:0);
-      if(load[d]+m>windowMin)overflow=true;
-      plan[d].push({name:s.name,c:s.c,min:m});load[d]+=m;
-    });
+    const n0=Math.min(days.length,Math.max(1,Math.ceil(s.h/1.5)));
+    const res=placeSubject(M,n0,days,load,windowMin);
+    if(!res){overflow=true;return}
+    res.forEach(([d,m])=>{plan[d].push({name:s.name,c:s.c,min:m});load[d]+=m});
   });
   return{plan,overflow};
 }
@@ -171,18 +218,43 @@ function generate(){
   if(!days.length||!list.length){alert('曜日を1つ以上選び、科目と時間を入力してください。');return}
   const [sh,sm]=($('start').value||'19:00').split(':').map(Number);
   const [eh,em]=($('end').value||'21:00').split(':').map(Number);
-  const windowMin=(eh*60+em)-(sh*60+sm);
-  if(windowMin<=0){alert('終了時刻は開始時刻より後にしてください。');return}
+  let windowMin=(eh*60+em)-(sh*60+sm);
+  if(windowMin<=0)windowMin+=1440;
+  const fail=m=>{weeklyEvents=[];events=[];$('result').hidden=true;$('err').textContent=m;$('err').hidden=false};
+  let brk=null;
+  if($('bs').value||$('be').value){
+    if(!$('bs').value||!$('be').value){fail('休憩は開始と終了の両方を入れてください。');return}
+    const [bh,bm]=$('bs').value.split(':').map(Number),[ch,cm]=$('be').value.split(':').map(Number);
+    const st=sh*60+sm;
+    let bs=bh*60+bm,be=ch*60+cm;
+    if(bs<st)bs+=1440;
+    while(be<=bs)be+=1440;
+    if(be>st+windowMin){fail('休憩は勉強の時間帯の中で指定してください。');return}
+    brk={s:bs,e:be};
+  }
+  const cap=windowMin-(brk?brk.e-brk.s:0);
+  if(cap<=0){fail('休憩が時間帯いっぱいです。');return}
   const W=Math.min(26,Math.max(1,parseInt($('weeks').value)||1));
   weeklyEvents=[];
   let overflowAny=false;
   for(let w=0;w<W;w++){
-    const{plan,overflow}=allocWeek(days,list,windowMin);
+    const{plan,overflow}=allocWeek(days,list,cap);
     if(overflow)overflowAny=true;
     const ev=[];
     days.forEach(d=>{
       let t=sh*60+sm;
-      plan[d].forEach(p=>{ev.push({d,name:p.name,c:p.c,s:t,e:t+p.min});t+=p.min});
+      const dayEv=[];
+      plan[d].forEach(p=>{
+        let left=p.min;
+        while(left>0){
+          if(brk&&t>=brk.s&&t<brk.e)t=brk.e;
+          const take=Math.min(left,(brk&&t<brk.s)?brk.s-t:left);
+          dayEv.push({d,name:p.name,c:p.c,s:t,e:t+take});
+          t+=take;left-=take;
+        }
+      });
+      if(brk&&dayEv.some(x=>x.s>=brk.e))dayEv.push({d,name:'休憩',c:'#8a8f98',s:brk.s,e:brk.e,isBreak:true});
+      dayEv.sort((a,b)=>a.s-b.s).forEach(x=>ev.push(x));
     });
     weeklyEvents.push(ev);
   }
@@ -202,7 +274,7 @@ function generate(){
     if(!es.length){const n=document.createElement('div');n.className='none';n.textContent='休み';box.appendChild(n)}
     week.appendChild(box);
   });
-  const total=events.reduce((a,e)=>a+e.e-e.s,0)/60;
+  const total=events.filter(e=>!e.isBreak).reduce((a,e)=>a+e.e-e.s,0)/60;
   $('sum').textContent='合計 '+total+' 時間/週('+W+'週分をCSVに出力・曜日の割り当ては週ごとにランダムに変化)';
   $('msg').textContent='Googleカレンダーの「インポート」またはOutlookから読み込めます。';
   pushSchedules();
@@ -211,7 +283,7 @@ function generate(){
 }
 $('gen').onclick=generate;
 
-function ampm(m){const h=Math.floor(m/60);return((h+11)%12+1)+':'+pad(m%60)+' '+(h<12?'AM':'PM')}
+function ampm(m){const h=Math.floor(m/60)%24;return((h+11)%12+1)+':'+pad(m%60)+' '+(h<12?'AM':'PM')}
 function buildCsv(){
   const [y,mo,da]=$('date').value.split('-').map(Number);
   const base=new Date(y,mo-1,da);
@@ -219,9 +291,8 @@ function buildCsv(){
   const q=s=>'"'+s.replace(/"/g,'""')+'"';
   const rows=['Subject,Start Date,Start Time,End Date,End Time,Description'];
   weeklyEvents.forEach((ev,w)=>ev.forEach(e=>{
-    const d=new Date(base);d.setDate(base.getDate()+w*7+e.d);
-    const ds=pad(d.getMonth()+1)+'/'+pad(d.getDate())+'/'+d.getFullYear();
-    rows.push([q('勉強: '+e.name),ds,ampm(e.s),ds,ampm(e.e),q('勉強スケジュールメーカーで作成')].join(','));
+    const ds=m=>{const d=new Date(base);d.setDate(base.getDate()+w*7+e.d+Math.floor(m/1440));return pad(d.getMonth()+1)+'/'+pad(d.getDate())+'/'+d.getFullYear()};
+    rows.push([q(e.isBreak?'休憩':'勉強: '+e.name),ds(e.s),ampm(e.s),ds(e.e),ampm(e.e),q('勉強スケジュールメーカーで作成')].join(','));
   }));
   return '\uFEFF'+rows.join('\r\n');
 }
@@ -235,8 +306,8 @@ $('dl').onclick=()=>{
   $('msg').textContent='保存しました。カレンダーのインポートから読み込んでください。';
 };
 
-function showTab(t){const s=t==='S';$('viewS').hidden=!s;$('viewT').hidden=s;$('tabS').setAttribute('aria-selected',s);$('tabT').setAttribute('aria-selected',!s)}
-$('tabS').onclick=()=>showTab('S');$('tabT').onclick=()=>showTab('T');
+function showTab(t){['S','T','A'].forEach(k=>{$('view'+k).hidden=k!==t;$('tab'+k).setAttribute('aria-selected',k===t)})}
+['S','T','A'].forEach(k=>$('tab'+k).onclick=()=>showTab(k));
 
 const SKEY='schedules',FKEY='firedIds';
 const loadJ=k=>{try{return JSON.parse(localStorage.getItem(k))||[]}catch(e){return[]}};
@@ -250,7 +321,8 @@ function pushSchedules(){
   const out=[];
   weeklyEvents.forEach((ev,w)=>ev.forEach(e=>{
     const d=new Date(base);d.setDate(base.getDate()+w*7+e.d);d.setHours(Math.floor(e.s/60),e.s%60,0,0);
-    out.push({id:'勉強: '+e.name+d.toISOString(),title:'勉強: '+e.name,time:d.toISOString()});
+    const ti=e.isBreak?'休憩':'勉強: '+e.name;
+    out.push({id:ti+d.toISOString(),title:ti,time:d.toISOString(),end:new Date(d.getTime()+(e.e-e.s)*60000).toISOString()});
   }));
   saveJ(SKEY,out);saveJ(FKEY,[]);renderT();
 }
@@ -268,7 +340,7 @@ $('tEnable').onclick=e=>{
 };
 $('tTest').onclick=()=>{
   const l=loadJ(SKEY);
-  l.push({id:'test-'+Date.now(),title:'テスト予定',time:new Date(Date.now()+10000).toISOString()});
+  l.push({id:'test-'+Date.now(),title:'テスト予定',time:new Date(Date.now()+10000).toISOString(),end:new Date(Date.now()+70000).toISOString()});
   saveJ(SKEY,l);renderT();
 };
 function renderT(){
@@ -283,10 +355,12 @@ function renderT(){
   });
   const next=list.find(s=>!fired.includes(s.id)&&new Date(s.time)>now);
   $('tNext').textContent=next?'次の予定: '+new Date(next.time).toLocaleString('ja-JP')+' '+next.title:'次の予定なし';
+  renderNow();
 }
 function tickT(){
   const now=new Date();
   $('tClock').textContent=now.toLocaleTimeString('ja-JP');
+  renderNow();
   const fired=loadJ(FKEY);
   for(const s of loadJ(SKEY)){
     const t=new Date(s.time);
@@ -304,14 +378,54 @@ $('tCsv').onchange=async e=>{
     if(!cols[0]||!m){skipped++;continue}
     const hour=(m[4]%12)+(m[6].toUpperCase()==='PM'?12:0);
     const dt=new Date(m[3],m[1]-1,m[2],hour,m[5]);
-    schedules.push({id:cols[0]+dt.toISOString(),title:cols[0],time:dt.toISOString()});
+    const m2=/^(\d+)\/(\d+)\/(\d+) (\d+):(\d+) (AM|PM)$/i.exec(cols[3]+' '+cols[4]);
+    const en=m2?new Date(m2[3],m2[1]-1,m2[2],(m2[4]%12)+(m2[6].toUpperCase()==='PM'?12:0),m2[5]):null;
+    schedules.push({id:cols[0]+dt.toISOString(),title:cols[0],time:dt.toISOString(),end:en?en.toISOString():undefined});
   }
   saveJ(SKEY,schedules);saveJ(FKEY,[]);
   $('tCsvMsg').textContent=schedules.length+'件読み込み('+skipped+'行スキップ)';
   renderT();
 };
-window.addEventListener('storage',renderT);
+const AKEY='assignments';
+const dayDiff=due=>{const [y,m,d]=due.split('-').map(Number),t=new Date();return Math.round((new Date(y,m-1,d)-new Date(t.getFullYear(),t.getMonth(),t.getDate()))/86400000)};
+const dueText=n=>n<0?'期限切れ '+(-n)+'日前':n===0?'今日まで':n===1?'明日まで':'あと'+n+'日';
+const byDue=(a,b)=>a.due<b.due?-1:a.due>b.due?1:0;
+function renderA(){
+  const list=loadJ(AKEY).sort(byDue),ul=$('aList');ul.innerHTML='';
+  if(!list.length){const li=document.createElement('li');li.textContent='提出物はありません';ul.appendChild(li)}
+  list.forEach(a=>{
+    const n=dayDiff(a.due),li=document.createElement('li');
+    li.className='arow'+(n<=0?' late':'');
+    const name=document.createElement('span');name.textContent=a.name;
+    const due=document.createElement('small');due.textContent=a.due.replace(/-/g,'/')+'  '+dueText(n);
+    const x=document.createElement('button');x.type='button';x.className='x';x.textContent='✕';x.setAttribute('aria-label',a.name+'を削除');
+    x.onclick=()=>{saveJ(AKEY,loadJ(AKEY).filter(b=>b.id!==a.id));renderA();renderNow()};
+    li.append(name,due,x);ul.appendChild(li);
+  });
+}
+$('aAdd').onclick=()=>{
+  const name=$('aName').value.trim(),due=$('aDue').value;
+  if(!name||!due){$('aMsg').textContent='名前と期限を両方入れてください。';return}
+  $('aMsg').textContent='';
+  const l=loadJ(AKEY);l.push({id:Date.now()+'-'+Math.random(),name,due});saveJ(AKEY,l);
+  $('aName').value='';renderA();renderNow();
+};
+function renderNow(){
+  const now=new Date();
+  const sch=loadJ(SKEY).map(s=>({...s,t:new Date(s.time),e:s.end?new Date(s.end):null}));
+  const cur=sch.find(s=>s.e&&s.t<=now&&now<s.e);
+  const next=sch.filter(s=>s.t>now).sort((a,b)=>a.t-b.t)[0];
+  const tm=d=>d.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
+  $('nowCur').textContent=cur?'▶ 今: '+cur.title+'('+tm(cur.t)+'–'+tm(cur.e)+')':'今: 予定なし';
+  $('nowNext').textContent=next?'次: '+next.t.toLocaleString('ja-JP',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+' '+next.title:'次: 予定なし';
+  const all=loadJ(AKEY).sort(byDue),a=all[0],n=a?dayDiff(a.due):0;
+  const same=a?all.filter(x=>x.due===a.due).map(x=>x.name).join('、'):'';
+  $('nowDue').textContent=a?'提出: '+same+'('+dueText(n)+')':'提出物はありません';
+  $('nowDue').className=a&&n<=1?'late':'';
+}
+window.addEventListener('storage',()=>{renderT();renderA()});
 setInterval(tickT,1000);
+renderA();
 renderT();
 
 renderSubjects();
